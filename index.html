@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>3D Saturn - Qo'l Boshqaruvi</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { background: #000; overflow: hidden; font-family: monospace; }
+#main { position: relative; width: 100vw; height: 100vh; }
+canvas#saturn { position: absolute; inset: 0; width: 100%; height: 100%; }
+video { position: absolute; bottom: 10px; right: 10px; width: 160px; height: 110px; border: 1px solid #00eeff44; border-radius: 8px; opacity: 0.7; transform: scaleX(-1); }
+canvas#hand { position: absolute; bottom: 10px; right: 10px; width: 160px; height: 110px; border-radius: 8px; pointer-events: none; }
+#status { position: absolute; top: 16px; left: 50%; transform: translateX(-50%); color: #00eeff; font-size: 13px; letter-spacing: 2px; text-shadow: 0 0 10px #00eeff; text-align: center; pointer-events: none; }
+#info { position: absolute; bottom: 130px; right: 10px; color: #00eeff88; font-size: 11px; text-align: right; line-height: 1.8; }
+#loading { position: fixed; inset: 0; background: #000; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #00eeff; font-size: 18px; letter-spacing: 3px; z-index: 99; gap: 20px; text-shadow: 0 0 20px #00eeff; transition: opacity 1.2s; }
+.spinner { width: 55px; height: 55px; border: 3px solid #003344; border-top: 3px solid #00eeff; border-radius: 50%; animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<div id="loading">
+  <div class="spinner"></div>
+  <div>Yuklanmoqda...</div>
+  <div style="font-size:12px;opacity:0.6;">Kameraga ruxsat bering</div>
+</div>
+<div id="main">
+  <canvas id="saturn"></canvas>
+  <video id="video" autoplay playsinline muted></video>
+  <canvas id="hand"></canvas>
+  <div id="status">Qo'lingizni kamera oldiga olib keling</div>
+  <div id="info">✋ Chapga/o'ngga: Aylantirish<br>☝️ Yuqori/pastga: Tilt<br>🤏 Musht: Zoom</div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+<script>
+const sc=document.getElementById('saturn');
+const ctx=sc.getContext('2d');
+let W,H;
+function resize(){W=sc.width=window.innerWidth;H=sc.height=window.innerHeight;}
+resize();
+window.addEventListener('resize',()=>{resize();initParticles();});
+let rotX=0,rotY=0,targetRotX=0,targetRotY=0,zoom=1,targetZoom=1,autoRot=0;
+let handDetected=false,handX=0.5,handY=0.5,handOpen=true;
+let planetParticles=[],ringParticles=[];
+function initParticles(){
+  const R=Math.min(W,H)*0.20;
+  planetParticles=[];ringParticles=[];
+  const N=2500,ga=Math.PI*(3-Math.sqrt(5));
+  for(let i=0;i<N;i++){
+    const y=1-(i/(N-1))*2,r=Math.sqrt(1-y*y),t=ga*i;
+    planetParticles.push({ox:Math.cos(t)*r*R,oy:y*R,oz:Math.sin(t)*r*R,size:Math.random()*1.8+0.5,hue:195+Math.random()*35,b:0.5+Math.random()*0.5});
+  }
+  const RI=R*1.4,RO=R*2.3;
+  for(let i=0;i<3000;i++){
+    const a=Math.random()*Math.PI*2,d=RI+Math.random()*(RO-RI);
+    ringParticles.push({ox:Math.cos(a)*d,oy:(Math.random()-0.5)*R*0.05,oz:Math.sin(a)*d,size:Math.random()*1.4+0.3,hue:155+Math.random()*55,b:0.4+Math.random()*0.6});
+  }
+}
+initParticles();
+const stars=Array.from({length:350},()=>({x:(Math.random()-0.5)*3000,y:(Math.random()-0.5)*3000,z:Math.random()*2000+500,r:Math.random()*1.2+0.3}));
+function ry(p,a){const c=Math.cos(a),s=Math.sin(a);return{x:p.x*c-p.z*s,y:p.y,z:p.x*s+p.z*c};}
+function rx(p,a){const c=Math.cos(a),s=Math.sin(a);return{x:p.x,y:p.y*c-p.z*s,z:p.y*s+p.z*c};}
+function proj(x,y,z){const fov=Math.min(W,H)*1.4*zoom,pz=z+fov,s=fov/(pz||1);return{sx:x*s+W/2,sy:y*s+H/2,sc:s};}
+function draw(){
+  ctx.fillStyle='rgba(0,0,0,0.20)';ctx.fillRect(0,0,W,H);
+  autoRot+=0.004;
+  if(handDetected){targetRotY=(handX-0.5)*Math.PI*2.5+autoRot;targetRotX=(handY-0.5)*Math.PI*1.2;targetZoom=handOpen?1.0:1.6;}
+  else{targetRotY=autoRot;targetRotX*=0.97;targetZoom=1.0;}
+  rotX+=(targetRotX-rotX)*0.07;rotY+=(targetRotY-rotY)*0.07;zoom+=(targetZoom-zoom)*0.06;
+  for(const s of stars){
+    const p=proj(s.x,s.y,s.z);
+    if(p.sx<0||p.sx>W||p.sy<0||p.sy>H)continue;
+    ctx.beginPath();ctx.arc(p.sx,p.sy,s.r*0.3,0,Math.PI*2);
+    ctx.fillStyle=`rgba(200,225,255,${0.25+Math.sin(Date.now()*0.0005+s.z)*0.15})`;ctx.fill();
+  }
+  const all=[],R=Math.min(W,H)*0.20;
+  for(const p of planetParticles){let r=ry({x:p.ox,y:p.oy,z:p.oz},rotY);r=rx(r,rotX);const pp=proj(r.x,r.y,r.z),bright=p.b*(0.6+(r.z/R)*0.4);all.push({...pp,size:p.size,hue:p.hue,bright,depth:r.z,type:'planet'});}
+  for(const p of ringParticles){let r=ry({x:p.ox,y:p.oy,z:p.oz},rotY);r=rx(r,rotX);const pp=proj(r.x,r.y,r.z);all.push({...pp,size:p.size,hue:p.hue,bright:p.b*0.75,depth:r.z,type:'ring'});}
+  all.sort((a,b)=>a.depth-b.depth);
+  for(const p of all){const alpha=Math.min(1,p.bright*1.3),r2=p.size*Math.max(0.3,p.sc*0.65);ctx.beginPath();ctx.arc(p.sx,p.sy,r2,0,Math.PI*2);ctx.fillStyle=p.type==='planet'?`hsla(${p.hue},90%,${50+p.bright*28}%,${alpha})`:`hsla(${p.hue},75%,${45+p.bright*22}%,${alpha*0.85})`;ctx.fill();}
+  requestAnimationFrame(draw);
+}
+draw();
+const video=document.getElementById('video');
+const hc=document.getElementById('hand');
+const hctx=hc.getContext('2d');
+hc.width=160;hc.height=110;
+const status=document.getElementById('status');
+function isHandOpen(lm){const tips=[8,12,16,20],mids=[6,10,14,18];let open=0;for(let i=0;i<tips.length;i++){if(lm[tips[i]].y<lm[mids[i]].y)open++;}return open>=3;}
+const hands=new Hands({locateFile:f=>`https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}`});
+hands.setOptions({maxNumHands:1,modelComplexity:1,minDetectionConfidence:0.7,minTrackingConfidence:0.6});
+hands.onResults(results=>{
+  hctx.clearRect(0,0,160,110);
+  if(results.multiHandLandmarks&&results.multiHandLandmarks.length>0){
+    handDetected=true;
+    const lm=results.multiHandLandmarks[0];
+    hctx.strokeStyle='#00eeff';hctx.lineWidth=1.5;
+    const conn=[[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+    for(const[a,b]of conn){hctx.beginPath();hctx.moveTo((1-lm[a].x)*160,lm[a].y*110);hctx.lineTo((1-lm[b].x)*160,lm[b].y*110);hctx.stroke();}
+    for(const l of lm){hctx.beginPath();hctx.arc((1-l.x)*160,l.y*110,2.5,0,Math.PI*2);hctx.fillStyle='#00eeff';hctx.fill();}
+    handX=1-lm[0].x;handY=lm[0].y;handOpen=isHandOpen(lm);
+    status.textContent=handOpen?'✋ Qol aniqlandi!':'Musht - Zoom!';
+    status.style.color='#00ff88';
+  }else{
+    handDetected=false;
+    status.textContent='Qolingizni kamera oldiga olib keling';
+    status.style.color='#00eeff';
+  }
+});
+const camera=new Camera(video,{onFrame:async()=>{await hands.send({image:video});},width:320,height:240});
+camera.start().then(()=>{
+  const l=document.getElementById('loading');l.style.opacity='0';setTimeout(()=>l.style.display='none',1200);
+}).catch(()=>{
+  document.getElementById('loading').innerHTML='<div style="color:#ff4444;font-size:16px;text-align:center;padding:20px">Kameraga ruxsat berilmadi!</div>';
+});
+</script>
+</body>
+</html>
